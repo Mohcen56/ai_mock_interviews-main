@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createHash } from "crypto";
 
 import { db } from "@/firebase/admin";
 import { getRandomInterviewCover } from "@/lib/utils";
@@ -290,6 +291,22 @@ function buildToolCallResults(
   }));
 }
 
+function getInterviewGenerationRequestId(params: {
+  generationKey: string;
+  userId: string;
+  vapiCallId?: string;
+  vapiToolCallId?: string;
+}) {
+  const tenMinuteBucket = Math.floor(Date.now() / (10 * 60 * 1000));
+  const source = params.vapiCallId
+    ? `vapi-call:${params.vapiCallId}`
+    : params.vapiToolCallId
+    ? `vapi-tool-call:${params.vapiToolCallId}`
+    : `generation:${params.userId}:${params.generationKey}:${tenMinuteBucket}`;
+
+  return createHash("sha256").update(source).digest("hex");
+}
+
 async function getExistingInterviewId(params: {
   generationKey?: string;
   userId?: string;
@@ -358,6 +375,63 @@ async function getExistingInterviewId(params: {
   return null;
 }
 
+async function saveGeneratedInterviewOnce(params: {
+  interviewPayload: Record<string, unknown>;
+  generationKey: string;
+  userId: string;
+  vapiCallId?: string;
+  vapiToolCallId?: string;
+}) {
+  const existingInterviewId = await getExistingInterviewId({
+    generationKey: params.generationKey,
+    userId: params.userId,
+    vapiCallId: params.vapiCallId,
+    vapiToolCallId: params.vapiToolCallId,
+  });
+
+  if (existingInterviewId) {
+    return { interviewId: existingInterviewId, created: false };
+  }
+
+  const requestId = getInterviewGenerationRequestId({
+    generationKey: params.generationKey,
+    userId: params.userId,
+    vapiCallId: params.vapiCallId,
+    vapiToolCallId: params.vapiToolCallId,
+  });
+
+  return db.runTransaction(async (transaction) => {
+    const requestRef = db
+      .collection("interviewGenerationRequests")
+      .doc(requestId);
+    const requestDoc = await transaction.get(requestRef);
+    const lockedInterviewId = requestDoc.data()?.interviewId;
+
+    if (requestDoc.exists && typeof lockedInterviewId === "string") {
+      return { interviewId: lockedInterviewId, created: false };
+    }
+
+    const interviewRef = db.collection("interviews").doc();
+
+    transaction.set(interviewRef, {
+      ...params.interviewPayload,
+      generationRequestId: requestId,
+    });
+    transaction.set(requestRef, {
+      interviewId: interviewRef.id,
+      generationKey: params.generationKey,
+      userId: params.userId,
+      createdAt: new Date().toISOString(),
+      ...(params.vapiCallId ? { vapiCallId: params.vapiCallId } : {}),
+      ...(params.vapiToolCallId
+        ? { vapiToolCallId: params.vapiToolCallId }
+        : {}),
+    });
+
+    return { interviewId: interviewRef.id, created: true };
+  });
+}
+
 export async function POST(req: Request) {
   console.log("Vapi webhook hit");
 
@@ -391,19 +465,6 @@ export async function POST(req: Request) {
         );
       }
 
-      const existingInterviewId = await getExistingInterviewId({
-        generationKey,
-        userId: webhookUserId,
-        vapiCallId,
-        vapiToolCallId,
-      });
-
-      if (existingInterviewId) {
-        const results = buildToolCallResults(toolCalls, existingInterviewId);
-
-        return NextResponse.json({ results }, { status: 200 });
-      }
-
       const generatedQuestions = buildInterviewQuestions(
         targetRole,
         experienceLevel,
@@ -426,10 +487,23 @@ export async function POST(req: Request) {
         ...(vapiToolCallId ? { vapiToolCallId } : {}),
       };
 
-      const docRef = await db.collection("interviews").add(interviewPayload);
-      const results = buildToolCallResults(toolCalls, docRef.id);
+      const savedInterview = await saveGeneratedInterviewOnce({
+        interviewPayload,
+        generationKey,
+        userId: webhookUserId,
+        vapiCallId,
+        vapiToolCallId,
+      });
+      const results = buildToolCallResults(
+        toolCalls,
+        savedInterview.interviewId
+      );
 
-      console.log(`Saved generated interview: ${docRef.id}`);
+      console.log(
+        savedInterview.created
+          ? `Saved generated interview: ${savedInterview.interviewId}`
+          : `Skipped duplicate generated interview: ${savedInterview.interviewId}`
+      );
 
       return NextResponse.json({ results }, { status: 200 });
     }

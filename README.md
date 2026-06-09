@@ -258,7 +258,6 @@ Run the production build:
 npm run start
 ```
 
-
 ## Project-Specific Implementation Details
 
 This implementation includes several practical changes beyond the basic UI flow:

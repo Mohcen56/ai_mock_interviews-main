@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 
@@ -35,6 +35,7 @@ const Agent = ({
   const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [lastMessage, setLastMessage] = useState<string>("");
+  const isStartingCallRef = useRef(false);
 
   useEffect(() => {
     const onCallStart = () => {
@@ -127,41 +128,58 @@ const Agent = ({
   }, [messages, callStatus, feedbackId, interviewId, router, type, userId]);
 
   const handleCall = async () => {
+    if (
+      isStartingCallRef.current ||
+      callStatus === CallStatus.CONNECTING ||
+      callStatus === CallStatus.ACTIVE
+    ) {
+      return;
+    }
+
+    isStartingCallRef.current = true;
     setCallStatus(CallStatus.CONNECTING);
 
-    if (type === "generate") {
-      await vapi.start(process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!, {
-        // Pass the IDs and the callType so the webhook knows what to do!
-        metadata: {
-          userId: userId,
-          interviewId: interviewId || "new_generation",
-          callType: "generate",
-        },
-        variableValues: {
-          username: userName,
-          userid: userId,
-        },
-      });
-    } else {
-      let formattedQuestions = "";
-      if (questions) {
-        formattedQuestions = questions
-          .map((question) => `- ${question}`)
-          .join("\n");
-      }
+    try {
+      if (type === "generate") {
+        await vapi.start(process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!, {
+          // Pass the IDs and the callType so the webhook knows what to do!
+          metadata: {
+            userId: userId,
+            interviewId: interviewId || "new_generation",
+            callType: "generate",
+          },
+          variableValues: {
+            username: userName,
+            userid: userId,
+          },
+        });
+      } else {
+        let formattedQuestions = "";
+        if (questions) {
+          formattedQuestions = questions
+            .map((question) => `- ${question}`)
+            .join("\n");
+        }
 
-      await vapi.start(interviewer, {
-        // Pass the IDs and tell the webhook to evaluate feedback this time
-        metadata: {
-          userId: userId,
-          interviewId: interviewId,
-          feedbackId: feedbackId,
-          callType: "interview",
-        },
-        variableValues: {
-          questions: formattedQuestions,
-        },
-      });
+        await vapi.start(interviewer, {
+          // Pass the IDs and tell the webhook to evaluate feedback this time
+          metadata: {
+            userId: userId,
+            interviewId: interviewId,
+            feedbackId: feedbackId,
+            callType: "interview",
+          },
+          variableValues: {
+            questions: formattedQuestions,
+          },
+        });
+      }
+    } catch (error) {
+      console.error("Failed to start Vapi call:", error);
+      toast.error("Failed to start call");
+      setCallStatus(CallStatus.INACTIVE);
+    } finally {
+      isStartingCallRef.current = false;
     }
   };
 
@@ -192,7 +210,7 @@ const Agent = ({
         <div className="card-border">
           <div className="card-content">
             <Image
-              src="/user-avatar.png"
+              src="/user-avatar.jpg"
               alt="profile-image"
               width={539}
               height={539}
@@ -221,7 +239,11 @@ const Agent = ({
 
       <div className="w-full flex justify-center">
         {callStatus !== "ACTIVE" ? (
-          <button className="relative btn-call" onClick={() => handleCall()}>
+          <button
+            className="relative btn-call disabled:cursor-not-allowed disabled:opacity-70"
+            disabled={callStatus === CallStatus.CONNECTING}
+            onClick={() => handleCall()}
+          >
             <span
               className={cn(
                 "absolute animate-ping rounded-full opacity-75",
