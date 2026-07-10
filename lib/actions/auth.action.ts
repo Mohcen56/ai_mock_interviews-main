@@ -2,6 +2,7 @@
 
 import { auth, db } from "@/firebase/admin";
 import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
 
 // Session duration (1 week)
 const SESSION_DURATION = 60 * 60 * 24 * 7;
@@ -94,6 +95,55 @@ export async function signOut() {
   const cookieStore = await cookies();
 
   cookieStore.delete("session");
+}
+
+export async function updateUserProfile(params: UpdateProfileParams) {
+  const { userId, name, profileImage } = params;
+  const currentUser = await getCurrentUser();
+  const trimmedName = name.trim();
+
+  if (!currentUser || currentUser.id !== userId) {
+    return {
+      success: false,
+      message: "You are not allowed to update this profile.",
+    };
+  }
+
+  if (trimmedName.length < 3) {
+    return {
+      success: false,
+      message: "Name must be at least 3 characters.",
+    };
+  }
+
+  try {
+    await db
+      .collection("users")
+      .doc(userId)
+      .set(
+        {
+          name: trimmedName,
+          ...(profileImage ? { profileImage } : {}),
+        },
+        { merge: true }
+      );
+
+    revalidatePath("/");
+    revalidatePath("/profile");
+    revalidatePath("/settings");
+
+    return {
+      success: true,
+      message: "Profile updated successfully.",
+    };
+  } catch (error) {
+    console.error("Error updating profile:", error);
+
+    return {
+      success: false,
+      message: "Failed to update profile. Please try again.",
+    };
+  }
 }
 
 // Get current user from session cookie

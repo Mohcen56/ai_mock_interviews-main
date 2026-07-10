@@ -69,6 +69,136 @@ function collapseRecentUntakenDuplicates(
   });
 }
 
+function clampScore(score: unknown) {
+  const numericScore = Number(score);
+
+  if (Number.isNaN(numericScore)) return 0;
+
+  return Math.max(0, Math.min(100, Math.round(numericScore)));
+}
+
+function getEmptyProfileStats(): ProfileStats {
+  return {
+    completedCount: 0,
+    averageScore: 0,
+    latestScore: null,
+    scoreDelta: null,
+    bestInterview: null,
+    categoryAverages: [],
+    recentInterviews: [],
+    topImprovementAreas: [],
+  };
+}
+
+async function getInterviewsByIds(interviewIds: string[]) {
+  const interviewEntries = await Promise.all(
+    interviewIds.map(async (interviewId) => {
+      const interview = await db.collection("interviews").doc(interviewId).get();
+
+      return [
+        interviewId,
+        interview.exists
+          ? ({
+              id: interview.id,
+              ...interview.data(),
+            } as Interview)
+          : null,
+      ] as const;
+    })
+  );
+
+  return new Map(interviewEntries);
+}
+
+function toProfileInterviewSummary(
+  feedback: Feedback,
+  interview?: Interview | null
+): ProfileInterviewSummary {
+  return {
+    feedbackId: feedback.id,
+    interviewId: feedback.interviewId,
+    role: interview?.role || "Interview",
+    level: interview?.level || "General",
+    type: interview?.type || "Mixed",
+    score: clampScore(feedback.totalScore),
+    createdAt: feedback.createdAt,
+    finalAssessment: feedback.finalAssessment,
+  };
+}
+
+function getCategoryAverages(feedback: Feedback[]) {
+  const categoryTotals = new Map<string, { total: number; count: number }>();
+  const categoryOrder = [
+    "Communication Skills",
+    "Technical Knowledge",
+    "Problem-Solving",
+    "Cultural & Role Fit",
+    "Confidence & Clarity",
+  ];
+
+  feedback.forEach((feedbackItem) => {
+    feedbackItem.categoryScores?.forEach((category) => {
+      if (!category.name) return;
+
+      const existingCategory = categoryTotals.get(category.name) ?? {
+        total: 0,
+        count: 0,
+      };
+
+      categoryTotals.set(category.name, {
+        total: existingCategory.total + clampScore(category.score),
+        count: existingCategory.count + 1,
+      });
+    });
+  });
+
+  return Array.from(categoryTotals.entries())
+    .map(([name, { total, count }]) => ({
+      name,
+      score: Math.round(total / count),
+      count,
+    }))
+    .sort((left, right) => {
+      const leftIndex = categoryOrder.indexOf(left.name);
+      const rightIndex = categoryOrder.indexOf(right.name);
+
+      return (
+        (leftIndex === -1 ? categoryOrder.length : leftIndex) -
+        (rightIndex === -1 ? categoryOrder.length : rightIndex)
+      );
+    });
+}
+
+function getTopImprovementAreas(feedback: Feedback[]) {
+  const improvementCounts = new Map<
+    string,
+    { label: string; count: number }
+  >();
+
+  feedback.forEach((feedbackItem) => {
+    feedbackItem.areasForImprovement?.forEach((area) => {
+      const label = area.trim();
+      if (!label) return;
+
+      const key = normalizeInterviewKeyPart(label);
+      const existingArea = improvementCounts.get(key);
+
+      improvementCounts.set(key, {
+        label: existingArea?.label ?? label,
+        count: (existingArea?.count ?? 0) + 1,
+      });
+    });
+  });
+
+  return Array.from(improvementCounts.values())
+    .sort((left, right) => {
+      if (right.count !== left.count) return right.count - left.count;
+
+      return left.label.localeCompare(right.label);
+    })
+    .slice(0, 5);
+}
+
 export async function createFeedback(params: CreateFeedbackParams) {
   const { interviewId, userId, transcript, feedbackId } = params;
 
@@ -252,6 +382,69 @@ export async function getFeedbackByInterviewId(
   );
 
   return sortByCreatedAtDesc(feedback)[0];
+}
+
+export async function getUserProfileStats(
+  userId?: string
+): Promise<ProfileStats> {
+  if (!userId) return getEmptyProfileStats();
+
+  const feedbackSnapshot = await db
+    .collection("feedback")
+    .where("userId", "==", userId)
+    .get();
+
+  if (feedbackSnapshot.empty) return getEmptyProfileStats();
+
+  const feedback = sortByCreatedAtDesc(
+    feedbackSnapshot.docs.map(
+      (doc) =>
+        ({
+          id: doc.id,
+          ...doc.data(),
+        } as Feedback)
+    )
+  );
+  const interviewIds = Array.from(
+    new Set(feedback.map((item) => item.interviewId).filter(Boolean))
+  );
+  const interviewsById = await getInterviewsByIds(interviewIds);
+  const recentInterviews = feedback
+    .slice(0, 5)
+    .map((feedbackItem) =>
+      toProfileInterviewSummary(
+        feedbackItem,
+        interviewsById.get(feedbackItem.interviewId)
+      )
+    );
+  const completedCount = feedback.length;
+  const totalScore = feedback.reduce(
+    (total, feedbackItem) => total + clampScore(feedbackItem.totalScore),
+    0
+  );
+  const bestFeedback = feedback.reduce((bestFeedbackItem, feedbackItem) =>
+    clampScore(feedbackItem.totalScore) >
+    clampScore(bestFeedbackItem.totalScore)
+      ? feedbackItem
+      : bestFeedbackItem
+  );
+  const latestScore = clampScore(feedback[0]?.totalScore);
+  const previousScore =
+    feedback.length > 1 ? clampScore(feedback[1]?.totalScore) : null;
+
+  return {
+    completedCount,
+    averageScore: Math.round(totalScore / completedCount),
+    latestScore,
+    scoreDelta: previousScore === null ? null : latestScore - previousScore,
+    bestInterview: toProfileInterviewSummary(
+      bestFeedback,
+      interviewsById.get(bestFeedback.interviewId)
+    ),
+    categoryAverages: getCategoryAverages(feedback),
+    recentInterviews,
+    topImprovementAreas: getTopImprovementAreas(feedback),
+  };
 }
 
 export async function getLatestInterviews(

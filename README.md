@@ -2,7 +2,7 @@
 
 AIprep is an AI-powered mock interview web application. It helps a user create a personalized interview, complete the interview through a real-time voice assistant, and receive structured feedback after the session.
 
-The project combines a Next.js full-stack application with Firebase authentication, Firestore storage, Vapi voice calls, and Google Gemini feedback generation. The goal is to make interview practice more interactive than a normal question list by simulating a spoken interview and then evaluating the user's answers.
+The project combines a Next.js full-stack application with Firebase authentication, Firestore and Firebase Storage, Vapi voice calls, and Google Gemini feedback generation. The goal is to make interview practice more interactive than a normal question list by simulating a spoken interview, evaluating the user's answers, and tracking improvement over time.
 
 ## Main Features
 
@@ -14,6 +14,10 @@ The project combines a Next.js full-stack application with Firebase authenticati
 - Transcript collection from the interview conversation.
 - AI feedback generation with scores, strengths, weaknesses, and a final assessment.
 - Completed interview history with feedback pages.
+- Personal profile dashboard with average, latest, and best interview scores.
+- Score trend tracking, category averages, recurring improvement areas, and recent interview summaries.
+- Profile settings for updating the username, uploading a profile picture, and changing the account password.
+- Navigation profile menu with quick access to analytics, account settings, and logout.
 - Duplicate prevention for recently generated interviews.
 - Fallback feedback generation when the Gemini API quota is unavailable.
 
@@ -23,8 +27,8 @@ The project combines a Next.js full-stack application with Firebase authenticati
 | --- | --- |
 | Frontend and backend | Next.js 16, React 19, TypeScript |
 | Styling | Tailwind CSS, shadcn-style UI components |
-| Authentication | Firebase Authentication |
-| Database | Cloud Firestore |
+| Authentication | Firebase Authentication and server-side session cookies |
+| Database and file storage | Cloud Firestore, Firebase Storage |
 | Server SDK | Firebase Admin |
 | Voice assistant | Vapi AI |
 | AI feedback | Google Gemini through AI SDK |
@@ -127,6 +131,41 @@ Relevant files:
 - `app/(root)/interview/[id]/feedback/page.tsx`
 - `constants/index.ts`
 
+### 6. Profile Analytics
+
+The profile dashboard turns completed interview feedback into a progress overview. Server-side aggregation calculates:
+
+- total completed interviews
+- average, latest, and best scores
+- score change compared with the previous interview
+- average performance in each feedback category
+- the five most recent interview results
+- recurring areas for improvement
+
+Users can open the full feedback page directly from their recent or best interview. A helpful empty state directs new users to complete their first interview before analytics are available.
+
+Relevant files:
+
+- `app/(root)/profile/page.tsx`
+- `components/ProfileDashboard.tsx`
+- `components/ProfileScoreCard.tsx`
+- `components/CategoryScoreBars.tsx`
+- `lib/actions/general.action.ts`
+
+### 7. Profile and Account Settings
+
+The navigation bar includes a profile menu with links to the analytics dashboard, account settings, and logout. In settings, users can update their display name, upload a profile image to Firebase Storage, or change their password after confirming their current password.
+
+Profile image uploads are restricted in the UI to image files up to 2 MB. Profile changes are authorized on the server against the signed-in user before Firestore is updated.
+
+Relevant files:
+
+- `app/(root)/settings/page.tsx`
+- `components/ProfileMenu.tsx`
+- `components/ProfileSettingsForm.tsx`
+- `lib/actions/auth.action.ts`
+- `firebase/client.ts`
+
 ## Firestore Collections
 
 ### `users`
@@ -137,6 +176,7 @@ Stores the profile created during sign up.
 {
   name: string;
   email: string;
+  profileImage?: string;
 }
 ```
 
@@ -184,11 +224,11 @@ Stores the result of a completed interview.
 ```txt
 app/
   (auth)/                  Sign-in and sign-up routes
-  (root)/                  Protected dashboard and interview routes
+  (root)/                  Protected dashboard, interview, profile, and settings routes
   api/vapi/generate/       Vapi webhook for interview generation
-components/                Reusable UI and interview components
+components/                Reusable UI, interview, profile, and analytics components
 constants/                 Vapi assistant configuration and schemas
-firebase/                  Firebase client and admin setup
+firebase/                  Firebase Auth, Firestore, Storage, and Admin setup
 lib/actions/               Server actions for auth, interviews, and feedback
 types/                     Shared TypeScript types
 public/                    Images and static assets
@@ -223,6 +263,7 @@ Notes:
 
 - Firebase public variables are used by the browser client.
 - Firebase Admin variables are used only on the server.
+- `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` is required for profile image uploads.
 - `FIREBASE_PRIVATE_KEY` must keep its newline formatting. If stored as one line, use escaped `\n` characters.
 - The same variables must be added to Vercel under Project Settings -> Environment Variables.
 
@@ -268,10 +309,14 @@ This implementation includes several practical changes beyond the basic UI flow:
 - Added a fallback feedback path when Gemini quota or billing limits block AI feedback.
 - Organized dashboard data into active, completed, and available interview sections.
 - Improved interview cards with level labels, scores, feedback state, and tech icons.
+- Added a server-rendered profile dashboard that aggregates progress metrics from saved feedback.
+- Added score trends, category averages, recent results, best-interview tracking, and repeated improvement themes.
+- Added editable user profiles, Firebase Storage avatar uploads, and password changes with Firebase re-authentication.
+- Added a shared profile menu with protected profile/settings routes and reliable client/server logout.
 - Kept authentication protected with server-side session validation.
 
 ## Academic Summary
 
-AIprep demonstrates how a modern full-stack web application can connect authentication, database storage, voice AI, and generative AI into one complete workflow. The main technical challenge is coordinating several asynchronous systems: Firebase sessions, Vapi calls, webhook events, Firestore writes, transcript capture, and AI feedback generation.
+AIprep demonstrates how a modern full-stack web application can connect authentication, database and file storage, voice AI, generative AI, and progress analytics into one complete workflow. The main technical challenge is coordinating several asynchronous systems: Firebase sessions, Vapi calls, webhook events, Firestore writes, Firebase Storage uploads, transcript capture, and AI feedback generation.
 
-The project shows practical use of server components, client components, server actions, API routes, schema validation, and external service integration. It also handles real application problems such as protected routes, duplicate webhook events, missing sessions, API quota errors, and deployment environment configuration.
+The project shows practical use of server components, client components, server actions, API routes, schema validation, data aggregation, and external service integration. It also handles real application problems such as protected routes, account updates, duplicate webhook events, missing sessions, API quota errors, and deployment environment configuration.

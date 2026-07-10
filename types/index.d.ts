@@ -1,6 +1,7 @@
 interface Feedback {
   id: string;
   interviewId: string;
+  userId: string;
   totalScore: number;
   categoryScores: Array<{
     name: string;
@@ -11,6 +12,39 @@ interface Feedback {
   areasForImprovement: string[];
   finalAssessment: string;
   createdAt: string;
+}
+
+interface ProfileCategoryAverage {
+  name: string;
+  score: number;
+  count: number;
+}
+
+interface ProfileInterviewSummary {
+  feedbackId: string;
+  interviewId: string;
+  role: string;
+  level: string;
+  type: string;
+  score: number;
+  createdAt: string;
+  finalAssessment?: string;
+}
+
+interface ProfileImprovementArea {
+  label: string;
+  count: number;
+}
+
+interface ProfileStats {
+  completedCount: number;
+  averageScore: number;
+  latestScore: number | null;
+  scoreDelta: number | null;
+  bestInterview: ProfileInterviewSummary | null;
+  categoryAverages: ProfileCategoryAverage[];
+  recentInterviews: ProfileInterviewSummary[];
+  topImprovementAreas: ProfileImprovementArea[];
 }
 
 interface Interview {
@@ -36,6 +70,7 @@ interface User {
   name: string;
   email: string;
   id: string;
+  profileImage?: string;
 }
 
 interface InterviewCardProps {
@@ -82,6 +117,12 @@ interface SignUpParams {
   name: string;
   email: string;
   password: string;
+}
+
+interface UpdateProfileParams {
+  userId: string;
+  name: string;
+  profileImage?: string;
 }
 
 type FormType = "sign-in" | "sign-up";
