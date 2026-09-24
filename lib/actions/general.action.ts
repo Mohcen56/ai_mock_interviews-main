@@ -5,6 +5,7 @@ import { google } from "@ai-sdk/google";
 
 import { db } from "@/firebase/admin";
 import { feedbackSchema } from "@/constants";
+import { getCurrentUser } from "@/lib/actions/auth.action";
 
 function getCreatedAtTime(createdAt?: string) {
   const time = new Date(createdAt ?? 0).getTime();
@@ -200,9 +201,53 @@ function getTopImprovementAreas(feedback: Feedback[]) {
 }
 
 export async function createFeedback(params: CreateFeedbackParams) {
-  const { interviewId, userId, transcript, feedbackId } = params;
+  const { interviewId, transcript, feedbackId } = params;
+  let authenticatedUserId = "";
 
   try {
+    const currentUser = await getCurrentUser();
+
+    if (!currentUser) {
+      return { success: false, error: "Unauthorized" };
+    }
+
+    const interviewSnapshot = await db
+      .collection("interviews")
+      .doc(interviewId)
+      .get();
+
+    if (!interviewSnapshot.exists) {
+      return { success: false, error: "Interview not found" };
+    }
+
+    const interview = interviewSnapshot.data() as Partial<Interview>;
+    const canUseInterview =
+      interview.userId === currentUser.id || interview.finalized === true;
+
+    if (!canUseInterview) {
+      return { success: false, error: "You cannot use this interview" };
+    }
+
+    if (feedbackId) {
+      const existingFeedback = await db
+        .collection("feedback")
+        .doc(feedbackId)
+        .get();
+
+      const feedbackData = existingFeedback.data() as
+        | Partial<Feedback>
+        | undefined;
+
+      if (
+        !existingFeedback.exists ||
+        feedbackData?.userId !== currentUser.id ||
+        feedbackData?.interviewId !== interviewId
+      ) {
+        return { success: false, error: "Invalid feedback record" };
+      }
+    }
+
+    authenticatedUserId = currentUser.id;
     const formattedTranscript = transcript
       .map(
         (sentence: { role: string; content: string }) =>
@@ -231,7 +276,7 @@ export async function createFeedback(params: CreateFeedbackParams) {
 
     const feedback = {
       interviewId: interviewId,
-      userId: userId,
+      userId: authenticatedUserId,
       totalScore: object.totalScore,
       categoryScores: object.categoryScores,
       strengths: object.strengths,
@@ -265,6 +310,13 @@ export async function createFeedback(params: CreateFeedbackParams) {
       message.includes("resource_exhausted") ||
       error?.statusCode === 429;
 
+    if (!authenticatedUserId) {
+      return {
+        success: false,
+        error: "Unable to authorize feedback request",
+      };
+    }
+
     if (isQuotaError) {
       try {
         // Simple fallback: derive scores based on transcript length and presence of 'um'/hesitations
@@ -289,7 +341,7 @@ export async function createFeedback(params: CreateFeedbackParams) {
 
         const fallbackFeedback = {
           interviewId,
-          userId,
+          userId: authenticatedUserId,
           totalScore: baseScore,
           categoryScores: [
             {
@@ -355,20 +407,34 @@ export async function createFeedback(params: CreateFeedbackParams) {
 }
 
 export async function getInterviewById(id: string): Promise<Interview | null> {
-  const interview = await db.collection("interviews").doc(id).get();
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return null;
 
-  return interview.data() as Interview | null;
+  const interview = await db.collection("interviews").doc(id).get();
+  if (!interview.exists) return null;
+
+  const interviewData = interview.data() as Partial<Interview>;
+  if (
+    interviewData.userId !== currentUser.id &&
+    interviewData.finalized !== true
+  ) {
+    return null;
+  }
+
+  return { id: interview.id, ...interviewData } as Interview;
 }
 
 export async function getFeedbackByInterviewId(
   params: GetFeedbackByInterviewIdParams
 ): Promise<Feedback | null> {
-  const { interviewId, userId } = params;
+  const { interviewId } = params;
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return null;
 
   const querySnapshot = await db
     .collection("feedback")
     .where("interviewId", "==", interviewId)
-    .where("userId", "==", userId)
+    .where("userId", "==", currentUser.id)
     .get();
 
   if (querySnapshot.empty) return null;
@@ -385,8 +451,12 @@ export async function getFeedbackByInterviewId(
 }
 
 export async function getUserProfileStats(
-  userId?: string
+  _userId?: string
 ): Promise<ProfileStats> {
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return getEmptyProfileStats();
+
+  const userId = currentUser.id;
   if (!userId) return getEmptyProfileStats();
 
   const feedbackSnapshot = await db
@@ -448,9 +518,12 @@ export async function getUserProfileStats(
 }
 
 export async function getLatestInterviews(
-  params: GetLatestInterviewsParams
+  _params: GetLatestInterviewsParams
 ): Promise<Interview[] | null> {
-  const { userId, limit = 20 } = params;
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return [];
+
+  const limit = _params.limit ?? 20;
 
   const interviews = await db
     .collection("interviews")
@@ -462,14 +535,18 @@ export async function getLatestInterviews(
       id: doc.id,
       ...doc.data(),
     } as Interview))
-    .filter((interview) => !userId || interview.userId !== userId);
+    .filter((interview) => interview.userId !== currentUser.id);
 
   return sortByCreatedAtDesc(filteredInterviews).slice(0, limit) as Interview[];
 }
 
 export async function getInterviewsByUserId(
-  userId?: string
+  _userId?: string
 ): Promise<Interview[] | null> {
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return [];
+
+  const userId = currentUser.id;
   if (!userId) return [];
 
   const [interviews, feedback] = await Promise.all([
@@ -533,8 +610,12 @@ export async function getInterviewsByUserId(
 }
 
 export async function getCompletedInterviewsByUserId(
-  userId?: string
+  _userId?: string
 ): Promise<Interview[] | null> {
+  const currentUser = await getCurrentUser();
+  if (!currentUser) return [];
+
+  const userId = currentUser.id;
   if (!userId) return [];
 
   const feedback = await db

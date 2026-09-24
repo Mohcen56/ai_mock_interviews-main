@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
-import { createHash } from "crypto";
+import { createHash, timingSafeEqual } from "crypto";
 
 import { db } from "@/firebase/admin";
 import { getRandomInterviewCover } from "@/lib/utils";
+import { verifyVapiUserToken } from "@/lib/vapi-auth";
 
 type VapiToolCall = {
   id?: string;
@@ -112,28 +113,65 @@ function getValueFromPaths(source: any, paths: string[][]) {
 }
 
 function getWebhookUserId(body: any) {
+  return getValueFromPaths(body, [
+    ["metadata", "userId"],
+    ["metadata", "userid"],
+    ["message", "metadata", "userId"],
+    ["message", "metadata", "userid"],
+    ["message", "call", "metadata", "userId"],
+    ["message", "call", "metadata", "userid"],
+    ["message", "call", "assistantOverrides", "metadata", "userId"],
+    ["message", "call", "assistantOverrides", "metadata", "userid"],
+    ["message", "call", "assistantOverrides", "variableValues", "userId"],
+    ["message", "call", "assistantOverrides", "variableValues", "userid"],
+    ["message", "assistant", "metadata", "userId"],
+    ["message", "assistant", "metadata", "userid"],
+    ["message", "assistant", "variableValues", "userId"],
+    ["message", "assistant", "variableValues", "userid"],
+    ["message", "artifact", "variables", "userId"],
+    ["message", "artifact", "variables", "userid"],
+    ["message", "artifact", "variableValues", "userId"],
+    ["message", "artifact", "variableValues", "userid"],
+  ]);
+}
+
+function getWebhookAuthToken(body: any) {
+  return getValueFromPaths(body, [
+    ["metadata", "vapiAuthToken"],
+    ["message", "metadata", "vapiAuthToken"],
+    ["message", "call", "metadata", "vapiAuthToken"],
+    ["message", "call", "assistantOverrides", "metadata", "vapiAuthToken"],
+    [
+      "message",
+      "call",
+      "assistantOverrides",
+      "variableValues",
+      "vapiAuthToken",
+    ],
+    ["message", "assistant", "metadata", "vapiAuthToken"],
+    ["message", "assistant", "variableValues", "vapiAuthToken"],
+    ["message", "artifact", "variables", "vapiAuthToken"],
+    ["message", "artifact", "variableValues", "vapiAuthToken"],
+  ]);
+}
+
+function isValidWebhookCredential(req: Request) {
+  const expectedSecret = process.env.VAPI_WEBHOOK_SECRET?.trim();
+  if (!expectedSecret) return false;
+
+  const authorization = req.headers.get("authorization");
+  const bearerToken = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+  const providedSecret =
+    bearerToken || req.headers.get("x-vapi-secret")?.trim();
+
+  if (!providedSecret) return false;
+
+  const expectedBuffer = Buffer.from(expectedSecret);
+  const providedBuffer = Buffer.from(providedSecret);
+
   return (
-    getValueFromPaths(body, [
-      ["metadata", "userId"],
-      ["metadata", "userid"],
-      ["message", "metadata", "userId"],
-      ["message", "metadata", "userid"],
-      ["message", "call", "metadata", "userId"],
-      ["message", "call", "metadata", "userid"],
-      ["message", "call", "assistantOverrides", "metadata", "userId"],
-      ["message", "call", "assistantOverrides", "metadata", "userid"],
-      ["message", "call", "assistantOverrides", "variableValues", "userId"],
-      ["message", "call", "assistantOverrides", "variableValues", "userid"],
-      ["message", "assistant", "metadata", "userId"],
-      ["message", "assistant", "metadata", "userid"],
-      ["message", "assistant", "variableValues", "userId"],
-      ["message", "assistant", "variableValues", "userid"],
-      ["message", "artifact", "variables", "userId"],
-      ["message", "artifact", "variables", "userid"],
-      ["message", "artifact", "variableValues", "userId"],
-      ["message", "artifact", "variableValues", "userid"],
-      ["message", "call", "customer", "number"],
-    ]) || "anonymous_user"
+    expectedBuffer.length === providedBuffer.length &&
+    timingSafeEqual(expectedBuffer, providedBuffer)
   );
 }
 
@@ -436,16 +474,67 @@ export async function POST(req: Request) {
   console.log("Vapi webhook hit");
 
   try {
+    if (!process.env.VAPI_WEBHOOK_SECRET?.trim()) {
+      console.error("VAPI_WEBHOOK_SECRET is not configured");
+      return NextResponse.json(
+        { error: "Webhook authentication is not configured" },
+        { status: 500 }
+      );
+    }
+
+    if (!isValidWebhookCredential(req)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const { message } = body;
 
     const toolCalls = getToolCallsFromMessage(message);
-    const webhookUserId = getWebhookUserId(body);
+    const claimedUserId = getWebhookUserId(body);
+    let authenticatedUserId: string | null;
+
+    try {
+      authenticatedUserId = verifyVapiUserToken(getWebhookAuthToken(body));
+    } catch (error) {
+      console.error("VAPI_USER_TOKEN_SECRET is not configured", error);
+      return NextResponse.json(
+        { error: "User authorization is not configured" },
+        { status: 500 }
+      );
+    }
     const vapiCallId = getVapiCallId(body);
     const vapiToolCallId = toolCalls[0]?.id;
 
     if (toolCalls.length > 0) {
       console.log("Processing saveInterviewCriteria tool call");
+
+      if (!authenticatedUserId) {
+        return NextResponse.json(
+          { error: "Missing or invalid user authorization" },
+          { status: 401 }
+        );
+      }
+
+      if (claimedUserId && claimedUserId !== authenticatedUserId) {
+        return NextResponse.json(
+          { error: "User authorization does not match the request" },
+          { status: 403 }
+        );
+      }
+
+      const userRecord = await db
+        .collection("users")
+        .doc(authenticatedUserId)
+        .get();
+
+      if (!userRecord.exists) {
+        return NextResponse.json(
+          { error: "Associated user was not found" },
+          { status: 403 }
+        );
+      }
+
+      const webhookUserId = authenticatedUserId;
 
       const { targetRole, experienceLevel, interviewType, techStack } =
         getCriteriaFromToolCalls(toolCalls);

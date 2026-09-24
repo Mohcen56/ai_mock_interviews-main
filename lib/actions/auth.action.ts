@@ -1,6 +1,7 @@
 "use server";
 
 import { auth, db } from "@/firebase/admin";
+import { createVapiUserToken as signVapiUserToken } from "@/lib/vapi-auth";
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 
@@ -173,6 +174,16 @@ export async function getCurrentUser(): Promise<User | null> {
     // Invalid or expired session
     return null;
   }
+}
+
+export async function createVapiUserToken() {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    throw new Error("Unauthorized");
+  }
+
+  return signVapiUserToken(user.id);
 }
 
 // Check if user is authenticated

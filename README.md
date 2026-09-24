@@ -4,11 +4,13 @@ AIprep is an AI-powered mock interview web application. It helps a user create a
 
 The project combines a Next.js full-stack application with Firebase authentication, Firestore and Firebase Storage, Vapi voice calls, and Google Gemini feedback generation. The goal is to make interview practice more interactive than a normal question list by simulating a spoken interview, evaluating the user's answers, and tracking improvement over time.
 
+> Try AI Prep: the live demo link will be added once the production domain is confirmed.
+
 ## Main Features
 
 - Email/password sign up and sign in with Firebase Authentication.
 - Protected dashboard pages using Firebase Admin session cookies.
-- Voice-based interview generation using Vapi.
+- Voice-based interview setup using Vapi.
 - Interview records stored in Firestore with role, level, type, tech stack, and generated questions.
 - Real-time AI interviewer that asks the saved questions in a voice call.
 - Transcript collection from the interview conversation.
@@ -70,13 +72,13 @@ Relevant files:
 
 ### 3. Interview Generation
 
-When the user starts a new interview, the app opens a Vapi workflow call. The user explains the target role, experience level, interview type, and technology stack.
+Users set up an interview through a Vapi voice call. The user explains the target role, experience level, interview type, and technology stack. Vapi collects those criteria; the app then builds five questions from role-aware templates for technical, behavioral, or mixed interviews.
 
 Vapi sends the collected criteria to the app through the webhook route:
 
 `POST /api/vapi/generate`
 
-The route normalizes the criteria, builds a stable generation key, prevents duplicate interview creation, generates interview questions, and saves the interview in Firestore.
+The route authenticates the Vapi request, validates the signed user claim attached to the call, normalizes the criteria, builds a stable generation key, prevents duplicate interview creation, selects five questions from prewritten templates, and saves the interview in Firestore.
 
 Each interview contains:
 
@@ -109,7 +111,7 @@ Relevant files:
 
 ### 5. Feedback Generation
 
-After the interview ends, the transcript is analyzed by Gemini. The app asks the model to return structured feedback that matches a Zod schema.
+After the interview ends, the transcript is analyzed by Gemini. The app asks the model to return structured feedback that matches a Zod schema. Gemini generates the feedback; it does not generate the interview questions in the current implementation.
 
 The feedback includes:
 
@@ -241,6 +243,8 @@ Create a `.env.local` file for local development. Do not commit this file.
 ```env
 NEXT_PUBLIC_VAPI_WEB_TOKEN=
 NEXT_PUBLIC_VAPI_WORKFLOW_ID=
+VAPI_WEBHOOK_SECRET=
+VAPI_USER_TOKEN_SECRET=
 
 GOOGLE_GENERATIVE_AI_API_KEY=
 
@@ -263,6 +267,8 @@ Notes:
 
 - Firebase public variables are used by the browser client.
 - Firebase Admin variables are used only on the server.
+- Configure a Vapi Custom Credential as a Bearer Token and attach it to the saved server URL for `/api/vapi/generate`. Set the same token as `VAPI_WEBHOOK_SECRET`.
+- `VAPI_USER_TOKEN_SECRET` signs the short-lived user claim passed through the Vapi workflow; keep it server-only and use a different high-entropy value from `VAPI_WEBHOOK_SECRET`.
 - `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` is required for profile image uploads.
 - `FIREBASE_PRIVATE_KEY` must keep its newline formatting. If stored as one line, use escaped `\n` characters.
 - The same variables must be added to Vercel under Project Settings -> Environment Variables.

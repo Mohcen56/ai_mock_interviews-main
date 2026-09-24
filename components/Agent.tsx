@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { vapi } from "@/lib/vapi.sdk";
 import { interviewer } from "@/constants";
 import { createFeedback } from "@/lib/actions/general.action";
+import { createVapiUserToken } from "@/lib/actions/auth.action";
 
 enum CallStatus {
   INACTIVE = "INACTIVE",
@@ -141,16 +142,20 @@ const Agent = ({
 
     try {
       if (type === "generate") {
+        const vapiAuthToken = await createVapiUserToken();
+
         await vapi.start(process.env.NEXT_PUBLIC_VAPI_WORKFLOW_ID!, {
           // Pass the IDs and the callType so the webhook knows what to do!
           metadata: {
             userId: userId,
             interviewId: interviewId || "new_generation",
             callType: "generate",
+            vapiAuthToken,
           },
           variableValues: {
             username: userName,
             userid: userId,
+            vapiAuthToken,
           },
         });
       } else {
