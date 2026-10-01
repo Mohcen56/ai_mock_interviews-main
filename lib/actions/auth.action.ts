@@ -28,9 +28,15 @@ export async function setSessionCookie(idToken: string) {
 }
 
 export async function signUp(params: SignUpParams) {
-  const { uid, name, email } = params;
+  const { idToken, name } = params;
 
   try {
+    const identity = await auth.verifyIdToken(idToken, true);
+    const uid = identity.uid;
+    const email = identity.email;
+    if (!email || typeof name !== "string" || name.trim().length < 3) {
+      return { success: false, message: "Invalid account details." };
+    }
     // check if user exists in db
     const userRecord = await db.collection("users").doc(uid).get();
     if (userRecord.exists)
@@ -40,8 +46,8 @@ export async function signUp(params: SignUpParams) {
       };
 
     // save user to db
-    await db.collection("users").doc(uid).set({
-      name,
+    await db.collection("users").doc(uid).create({
+      name: name.trim(),
       email,
       // profileURL,
       // resumeURL,
@@ -51,11 +57,11 @@ export async function signUp(params: SignUpParams) {
       success: true,
       message: "Account created successfully. Please sign in.",
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error creating user:", error);
 
     // Handle Firebase specific errors
-    if (error.code === "auth/email-already-exists") {
+    if (error instanceof Error && "code" in error && error.code === "auth/email-already-exists") {
       return {
         success: false,
         message: "This email is already in use",
@@ -73,7 +79,9 @@ export async function signIn(params: SignInParams) {
   const { email, idToken } = params;
 
   try {
-    const userRecord = await auth.getUserByEmail(email);
+    const identity = await auth.verifyIdToken(idToken, true);
+    if (identity.email !== email) return { success: false, message: "Invalid account details." };
+    const userRecord = await auth.getUser(identity.uid);
     if (!userRecord)
       return {
         success: false,
@@ -81,8 +89,9 @@ export async function signIn(params: SignInParams) {
       };
 
     await setSessionCookie(idToken);
-  } catch (error: any) {
-    console.log("");
+    return { success: true, message: "Signed in successfully." };
+  } catch (error: unknown) {
+    console.error("Sign in failed:", error);
 
     return {
       success: false,

@@ -1,3 +1,4 @@
+import { isScoredFeedback } from "@/lib/feedback-status";
 import dayjs from "dayjs";
 import Link from "next/link";
 import Image from "next/image";
@@ -13,14 +14,24 @@ import { getCurrentUser } from "@/lib/actions/auth.action";
 const Feedback = async ({ params }: RouteParams) => {
   const { id } = await params;
   const user = await getCurrentUser();
+  if (!user) redirect("/sign-in");
 
   const interview = await getInterviewById(id);
   if (!interview) redirect("/");
 
   const feedback = await getFeedbackByInterviewId({
     interviewId: id,
-    userId: user?.id!,
+    userId: user.id,
   });
+
+  if (!feedback || !isScoredFeedback(feedback)) {
+    return <section className="section-feedback">
+      <h1>Evaluation pending</h1>
+      <p>{feedback ? "Your transcript is saved, but the evaluation could not be completed. This session is excluded from progress scores." : "No evaluation is available for this interview yet."}</p>
+      <p>Automatic retries are not available yet. You can return later or retake the interview.</p>
+      <Link href="/" className="btn-secondary">Back to dashboard</Link>
+    </section>;
+  }
 
   return (
     <section className="section-feedback">

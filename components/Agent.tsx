@@ -35,7 +35,8 @@ const Agent = ({
   const [callStatus, setCallStatus] = useState<CallStatus>(CallStatus.INACTIVE);
   const [messages, setMessages] = useState<SavedMessage[]>([]);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [lastMessage, setLastMessage] = useState<string>("");
+  const lastMessage = messages.at(-1)?.content ?? "";
+  const feedbackStartedRef = useRef(false);
   const isStartingCallRef = useRef(false);
 
   useEffect(() => {
@@ -86,10 +87,6 @@ const Agent = ({
   }, []);
 
   useEffect(() => {
-    if (messages.length > 0) {
-      setLastMessage(messages[messages.length - 1].content);
-    }
-
     const handleGenerateFeedback = async (messages: SavedMessage[]) => {
       try {
         const res = await createFeedback({
@@ -100,8 +97,8 @@ const Agent = ({
         });
 
         if (res.success && res.feedbackId) {
-          if ((res as any).fallback) {
-            toast.success("Provisional feedback saved (API quota exceeded)");
+          if ("pending" in res && res.pending) {
+            toast.success("Transcript saved. Evaluation pending.");
           } else {
             toast.success("Feedback saved");
           }
@@ -123,6 +120,8 @@ const Agent = ({
       if (type === "generate") {
         router.push("/");
       } else {
+        if (feedbackStartedRef.current) return;
+        feedbackStartedRef.current = true;
         handleGenerateFeedback(messages);
       }
     }

@@ -4,7 +4,7 @@ AIprep is an AI-powered mock interview web application. It helps a user create a
 
 The project combines a Next.js full-stack application with Firebase authentication, Firestore and Firebase Storage, Vapi voice calls, and Google Gemini feedback generation. The goal is to make interview practice more interactive than a normal question list by simulating a spoken interview, evaluating the user's answers, and tracking improvement over time.
 
-> Try AI Prep: the live demo link will be added once the production domain is confirmed.
+> [Explore the safe interview preview](/demo) without signing in. On a local server, open http://localhost:3000/demo. The same `/demo` route is available on your deployed domain.
 
 ## Main Features
 
@@ -21,7 +21,7 @@ The project combines a Next.js full-stack application with Firebase authenticati
 - Profile settings for updating the username, uploading a profile picture, and changing the account password.
 - Navigation profile menu with quick access to analytics, account settings, and logout.
 - Duplicate prevention for recently generated interviews.
-- Fallback feedback generation when the Gemini API quota is unavailable.
+- Pending evaluations preserve transcripts when the AI provider is unavailable.
 
 ## Tech Stack
 
@@ -125,7 +125,7 @@ The feedback includes:
 - areas for improvement
 - final assessment
 
-The result is saved in the `feedback` collection in Firestore. If the Gemini API quota is exceeded, the app saves provisional fallback feedback so the user still receives a result instead of losing the session.
+The result is saved in the `feedback` collection in Firestore. If the AI provider fails (including quota, network, or structured-output errors), the app preserves the transcript as a pending evaluation without scores. Pending evaluations and legacy fallback scores are excluded from progress analytics. Automatic background retries are not implemented yet.
 
 Relevant files:
 
@@ -202,13 +202,16 @@ Stores each generated mock interview.
 
 ### `feedback`
 
-Stores the result of a completed interview.
+Stores completed evaluations or pending transcripts. Scores are present only on completed evaluations.
 
 ```ts
 {
   interviewId: string;
   userId: string;
-  totalScore: number;
+  status?: "pending" | "completed";
+  pending?: boolean;
+  transcript?: { role: string; content: string }[];
+  totalScore?: number;
   categoryScores: {
     name: string;
     score: number;
@@ -312,7 +315,7 @@ This implementation includes several practical changes beyond the basic UI flow:
 - Added safer interview generation logic around the Vapi webhook.
 - Normalized interview role, level, type, and tech stack data before saving.
 - Added duplicate protection for repeated Vapi webhook calls and recent retries.
-- Added a fallback feedback path when Gemini quota or billing limits block AI feedback.
+- Preserved failed evaluations as pending records without fabricated scores.
 - Organized dashboard data into active, completed, and available interview sections.
 - Improved interview cards with level labels, scores, feedback state, and tech icons.
 - Added a server-rendered profile dashboard that aggregates progress metrics from saved feedback.
@@ -326,3 +329,19 @@ This implementation includes several practical changes beyond the basic UI flow:
 AIprep demonstrates how a modern full-stack web application can connect authentication, database and file storage, voice AI, generative AI, and progress analytics into one complete workflow. The main technical challenge is coordinating several asynchronous systems: Firebase sessions, Vapi calls, webhook events, Firestore writes, Firebase Storage uploads, transcript capture, and AI feedback generation.
 
 The project shows practical use of server components, client components, server actions, API routes, schema validation, data aggregation, and external service integration. It also handles real application problems such as protected routes, account updates, duplicate webhook events, missing sessions, API quota errors, and deployment environment configuration.
+
+## Quality checks and reviewer preview
+
+```bash
+npm run typecheck
+npm run lint
+npm test
+```
+
+GitHub Actions runs these checks on pushes and pull requests. Production builds enforce TypeScript checks. Tests mock Firebase and the AI provider to exercise webhook authentication, simultaneous retry handling, account isolation, verified signup ownership, provider failures, and analytics exclusion. The transaction mock serializes commits; these tests do not replace Firestore emulator or deployed integration checks.
+
+`/demo` is a public, interactive sample that reads no account data and starts no paid voice or AI calls. The sign-in and sign-up forms link to it. Its feedback is clearly illustrative.
+
+Signup profile IDs and emails come from Firebase Admin ID-token verification, rather than client-supplied identity fields. New failed evaluations retain `transcript`, `status: "pending"`, and `pending: true`; completed evaluations use `status: "completed"`. Historical feedback without a status remains eligible unless marked pending or generated by the old fallback.
+
+A future background worker can retry pending transcripts with bounded retries and visible job status. Pending records currently require a later evaluation implementation or a new interview session; no automatic retry is promised.

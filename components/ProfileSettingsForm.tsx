@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import { useRouter } from "next/navigation";
 import { ChangeEvent, FormEvent, useEffect, useState, useTransition } from "react";
 import { toast } from "sonner";
@@ -38,13 +40,8 @@ const ProfileSettingsForm = ({ user }: ProfileSettingsFormProps) => {
   const [isSavingPassword, startSavingPassword] = useTransition();
 
   useEffect(() => {
-    if (!imageFile) return;
-
-    const previewUrl = URL.createObjectURL(imageFile);
-    setImagePreview(previewUrl);
-
-    return () => URL.revokeObjectURL(previewUrl);
-  }, [imageFile]);
+    return () => { if (imagePreview.startsWith("blob:")) URL.revokeObjectURL(imagePreview); };
+  }, [imagePreview]);
 
   const handleImageChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -60,6 +57,7 @@ const ProfileSettingsForm = ({ user }: ProfileSettingsFormProps) => {
       return;
     }
 
+    setImagePreview(URL.createObjectURL(file));
     setImageFile(file);
   };
 
@@ -163,7 +161,7 @@ const ProfileSettingsForm = ({ user }: ProfileSettingsFormProps) => {
             </div>
 
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-              <img
+              <Image unoptimized width={112} height={112}
                 src={imagePreview}
                 alt={`${user.name} profile preview`}
                 className="size-28 rounded-full border border-primary-200/40 object-cover"

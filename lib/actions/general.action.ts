@@ -1,5 +1,6 @@
 "use server";
 
+import { isScoredFeedback } from "@/lib/feedback-status";
 import { generateObject } from "ai";
 import { google } from "@ai-sdk/google";
 
@@ -203,6 +204,7 @@ function getTopImprovementAreas(feedback: Feedback[]) {
 export async function createFeedback(params: CreateFeedbackParams) {
   const { interviewId, transcript, feedbackId } = params;
   let authenticatedUserId = "";
+  let feedbackRef: FirebaseFirestore.DocumentReference | undefined;
 
   try {
     const currentUser = await getCurrentUser();
@@ -248,6 +250,15 @@ export async function createFeedback(params: CreateFeedbackParams) {
     }
 
     authenticatedUserId = currentUser.id;
+    if (!Array.isArray(transcript) || !transcript.length || transcript.some(
+      (entry) => !entry || !["user", "assistant", "system"].includes(entry.role) || typeof entry.content !== "string"
+    )) return { success: false, error: "Invalid transcript" };
+
+    feedbackRef = feedbackId ? db.collection("feedback").doc(feedbackId) : db.collection("feedback").doc();
+    await feedbackRef.set({
+      interviewId, userId: authenticatedUserId, transcript, status: "pending", pending: true,
+      createdAt: new Date().toISOString(),
+    });
     const formattedTranscript = transcript
       .map(
         (sentence: { role: string; content: string }) =>
@@ -275,6 +286,10 @@ export async function createFeedback(params: CreateFeedbackParams) {
     });
 
     const feedback = {
+      status: "completed",
+      pending: false,
+      generatedBy: "gemini",
+      transcript,
       interviewId: interviewId,
       userId: authenticatedUserId,
       totalScore: object.totalScore,
@@ -285,124 +300,24 @@ export async function createFeedback(params: CreateFeedbackParams) {
       createdAt: new Date().toISOString(),
     };
 
-    let feedbackRef;
-
-    if (feedbackId) {
-      feedbackRef = db.collection("feedback").doc(feedbackId);
-    } else {
-      feedbackRef = db.collection("feedback").doc();
-    }
 
     await feedbackRef.set(feedback);
 
     return { success: true, feedbackId: feedbackRef.id };
-  } catch (error: any) {
-    console.error("Error saving feedback:", error);
-
-    // Detect quota/billing errors from Google API and fallback to a simple local generator
-    const message = (
-      error?.data?.error?.message ||
-      error?.message ||
-      String(error)
-    ).toLowerCase();
-    const isQuotaError =
-      message.includes("quota") ||
-      message.includes("resource_exhausted") ||
-      error?.statusCode === 429;
-
-    if (!authenticatedUserId) {
-      return {
-        success: false,
-        error: "Unable to authorize feedback request",
-      };
-    }
-
-    if (isQuotaError) {
+  } catch (error: unknown) {
+    console.error("Error evaluating feedback:", error);
+    if (authenticatedUserId && feedbackRef) {
       try {
-        // Simple fallback: derive scores based on transcript length and presence of 'um'/hesitations
-        const text = Array.isArray(transcript)
-          ? transcript
-              .map((t: any) => (typeof t === "string" ? t : t.content || ""))
-              .join(" ")
-          : String(transcript || "");
-
-        const wordCount = text.split(/\s+/).filter(Boolean).length;
-        const hesitationMatches = (
-          text.match(/\bum\b|\buh\b|\bmm\b|\bmmm\b/gi) || []
-        ).length;
-
-        const baseScore = Math.max(
-          40,
-          Math.min(
-            90,
-            Math.round((wordCount / 200) * 100 - hesitationMatches * 2)
-          )
-        );
-
-        const fallbackFeedback = {
-          interviewId,
-          userId: authenticatedUserId,
-          totalScore: baseScore,
-          categoryScores: [
-            {
-              name: "Communication Skills",
-              score: Math.max(30, baseScore - 5),
-              comment: "Auto-generated: based on transcript fluency.",
-            },
-            {
-              name: "Technical Knowledge",
-              score: Math.max(30, baseScore - 10),
-              comment:
-                "Auto-generated: inferred from keywords in the transcript.",
-            },
-            {
-              name: "Problem-Solving",
-              score: Math.max(30, baseScore - 8),
-              comment: "Auto-generated: inferred from solution descriptions.",
-            },
-            {
-              name: "Cultural & Role Fit",
-              score: Math.max(30, baseScore - 12),
-              comment:
-                "Auto-generated: inferred from responses about motivation and fit.",
-            },
-            {
-              name: "Confidence & Clarity",
-              score: Math.max(30, baseScore - hesitationMatches),
-              comment: "Auto-generated: estimated from hesitations in speech.",
-            },
-          ],
-          strengths: ["Shows engagement", "Gave relevant examples"],
-          areasForImprovement: [
-            "Provide more concrete examples",
-            "Reduce filler words",
-          ],
-          finalAssessment:
-            "Auto-generated provisional feedback due to AI quota limits. Replace with AI feedback when available.",
-          createdAt: new Date().toISOString(),
-          pending: true,
-          generatedBy: "fallback",
-        } as any;
-
-        const fbRef = feedbackId
-          ? db.collection("feedback").doc(feedbackId)
-          : db.collection("feedback").doc();
-        await fbRef.set(fallbackFeedback);
-
-        return { success: true, feedbackId: fbRef.id, fallback: true };
-      } catch (saveErr) {
-        console.error("Error saving fallback feedback:", saveErr);
-        return {
-          success: false,
-          error: (saveErr as Error)?.message || String(saveErr),
-        };
+        await feedbackRef.set({
+          interviewId, userId: authenticatedUserId, transcript,
+          status: "pending", pending: true, createdAt: new Date().toISOString(),
+        });
+        return { success: true, feedbackId: feedbackRef.id, pending: true };
+      } catch (saveError) {
+        console.error("Error preserving pending feedback:", saveError);
       }
     }
-
-    return {
-      success: false,
-      error: (error as Error)?.message || String(error),
-    };
+    return { success: false, error: "Unable to save evaluation. Please try again." };
   }
 }
 
@@ -453,6 +368,7 @@ export async function getFeedbackByInterviewId(
 export async function getUserProfileStats(
   _userId?: string
 ): Promise<ProfileStats> {
+  void _userId; // Legacy caller IDs never determine ownership.
   const currentUser = await getCurrentUser();
   if (!currentUser) return getEmptyProfileStats();
 
@@ -473,8 +389,9 @@ export async function getUserProfileStats(
           id: doc.id,
           ...doc.data(),
         } as Feedback)
-    )
+    ).filter(isScoredFeedback)
   );
+  if (!feedback.length) return getEmptyProfileStats();
   const interviewIds = Array.from(
     new Set(feedback.map((item) => item.interviewId).filter(Boolean))
   );
@@ -543,6 +460,7 @@ export async function getLatestInterviews(
 export async function getInterviewsByUserId(
   _userId?: string
 ): Promise<Interview[] | null> {
+  void _userId; // Legacy caller IDs never determine ownership.
   const currentUser = await getCurrentUser();
   if (!currentUser) return [];
 
@@ -612,6 +530,7 @@ export async function getInterviewsByUserId(
 export async function getCompletedInterviewsByUserId(
   _userId?: string
 ): Promise<Interview[] | null> {
+  void _userId; // Legacy caller IDs never determine ownership.
   const currentUser = await getCurrentUser();
   if (!currentUser) return [];
 

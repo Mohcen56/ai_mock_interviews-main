@@ -1,3 +1,4 @@
+import { isScoredFeedback } from "@/lib/feedback-status";
 import dayjs from "dayjs";
 import Link from "next/link";
 import Image from "next/image";
@@ -42,9 +43,8 @@ const InterviewCard = async ({
     }[normalizedLevel] ||
     "border-slate-400/40 bg-slate-500/15 text-slate-200";
 
-  const formattedDate = dayjs(
-    feedback?.createdAt || createdAt || Date.now()
-  ).format("MMM D, YYYY");
+  const date = feedback?.createdAt || createdAt;
+  const formattedDate = date ? dayjs(date).format("MMM D, YYYY") : "Date unavailable";
 
   return (
     <div className="card-border w-[360px] max-sm:w-full min-h-96">
@@ -94,13 +94,13 @@ const InterviewCard = async ({
 
             <div className="flex flex-row gap-2 items-center">
               <Image src="/star.svg" width={22} height={22} alt="star" />
-              <p>{feedback?.totalScore || "---"}/100</p>
+              <p>{feedback && isScoredFeedback(feedback) ? `${feedback.totalScore}/100` : feedback ? "Evaluation pending" : "---"}</p>
             </div>
           </div>
 
           {/* Feedback or Placeholder Text */}
           <p className="line-clamp-2 mt-5">
-            {feedback?.finalAssessment ||
+            {(feedback && !isScoredFeedback(feedback) ? "Your transcript is saved. Evaluation is pending and excluded from progress scores." : feedback?.finalAssessment) ||
               "You haven't taken this interview yet. Take it now to improve your skills."}
           </p>
         </div>

@@ -53,10 +53,8 @@ const AuthForm = ({ type }: { type: FormType }) => {
         );
 
         const result = await signUp({
-          uid: userCredential.user.uid,
+          idToken: await userCredential.user.getIdToken(),
           name: name!,
-          email,
-          password,
         });
 
         if (!result.success) {
@@ -81,11 +79,15 @@ const AuthForm = ({ type }: { type: FormType }) => {
           return;
         }
 
-        await signIn({
+        const result = await signIn({
           email,
           idToken,
         });
 
+        if (!result.success) {
+          toast.error(result.message);
+          return;
+        }
         toast.success("Signed in successfully.");
         router.push("/");
       }
@@ -106,6 +108,7 @@ const AuthForm = ({ type }: { type: FormType }) => {
         </div>
 
         <h3>Practice job interviews with AI</h3>
+        <Link href="/demo" className="text-primary-200 underline">Explore the interview preview</Link>
 
         <Form {...form}>
           <form

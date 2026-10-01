@@ -1,5 +1,7 @@
 "use client";
 
+import Image from "next/image";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -53,7 +55,7 @@ const ProfileMenu = ({ user }: ProfileMenuProps) => {
         className="flex size-11 items-center justify-center rounded-full border border-primary-200/40 bg-dark-200 p-0.5 transition hover:border-primary-200"
         onClick={() => setIsOpen((current) => !current)}
       >
-        <img
+        <Image unoptimized width={44} height={44}
           src={avatarSrc}
           alt={`${user.name} profile`}
           className="size-full rounded-full object-cover"

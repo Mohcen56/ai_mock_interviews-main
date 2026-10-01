@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -13,15 +14,16 @@ import {
 
 async function Home() {
   const user = await getCurrentUser();
+  if (!user) redirect("/sign-in");
 
   const [
     userInterviewsResult,
     completedInterviewsResult,
     allInterviewsResult,
   ] = await Promise.all([
-    getInterviewsByUserId(user?.id!),
-    getCompletedInterviewsByUserId(user?.id!),
-    getLatestInterviews({ userId: user?.id! }),
+    getInterviewsByUserId(user.id),
+    getCompletedInterviewsByUserId(user.id),
+    getLatestInterviews({ userId: user.id }),
   ]);
 
   const userInterviews = userInterviewsResult ?? [];

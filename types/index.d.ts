@@ -1,4 +1,8 @@
 interface Feedback {
+  status?: "pending" | "completed";
+  pending?: boolean;
+  generatedBy?: string;
+  transcript?: { role: string; content: string }[];
   id: string;
   interviewId: string;
   userId: string;
@@ -113,10 +117,8 @@ interface SignInParams {
 }
 
 interface SignUpParams {
-  uid: string;
+  idToken: string;
   name: string;
-  email: string;
-  password: string;
 }
 
 interface UpdateProfileParams {

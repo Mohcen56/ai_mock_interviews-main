@@ -13,6 +13,17 @@ type VapiToolCall = {
   };
 };
 
+interface VapiMessage {
+  type?: string;
+  toolCallList?: VapiToolCall[];
+  toolCalls?: VapiToolCall[];
+  functionCall?: { id?: string; name?: string; parameters?: unknown; arguments?: unknown };
+  artifact?: {
+    messages?: { toolCalls?: VapiToolCall[]; tool_calls?: VapiToolCall[] }[];
+    messagesOpenAIFormatted?: { toolCalls?: VapiToolCall[]; tool_calls?: VapiToolCall[] }[];
+  };
+}
+
 function normalizeTechStack(value: unknown) {
   if (Array.isArray(value)) {
     return value.map((item) => String(item).trim()).filter(Boolean);
@@ -100,9 +111,10 @@ function getStringParam(
   return fallback;
 }
 
-function getValueFromPaths(source: any, paths: string[][]) {
+function getValueFromPaths(source: unknown, paths: string[][]) {
   for (const path of paths) {
-    const value = path.reduce((current, key) => current?.[key], source);
+    const value = path.reduce<unknown>((current, key) =>
+      current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined, source);
 
     if (typeof value === "string" && value.trim()) {
       return value.trim();
@@ -112,7 +124,7 @@ function getValueFromPaths(source: any, paths: string[][]) {
   return undefined;
 }
 
-function getWebhookUserId(body: any) {
+function getWebhookUserId(body: unknown) {
   return getValueFromPaths(body, [
     ["metadata", "userId"],
     ["metadata", "userid"],
@@ -135,7 +147,7 @@ function getWebhookUserId(body: any) {
   ]);
 }
 
-function getWebhookAuthToken(body: any) {
+function getWebhookAuthToken(body: unknown) {
   return getValueFromPaths(body, [
     ["metadata", "vapiAuthToken"],
     ["message", "metadata", "vapiAuthToken"],
@@ -175,7 +187,7 @@ function isValidWebhookCredential(req: Request) {
   );
 }
 
-function getVapiCallId(body: any) {
+function getVapiCallId(body: unknown) {
   return getValueFromPaths(body, [
     ["message", "call", "id"],
     ["message", "artifact", "variables", "call", "id"],
@@ -183,7 +195,7 @@ function getVapiCallId(body: any) {
   ]);
 }
 
-function getToolCallsFromMessage(message: any): VapiToolCall[] {
+function getToolCallsFromMessage(message: VapiMessage | undefined): VapiToolCall[] {
   const toolCalls: VapiToolCall[] = [
     ...(Array.isArray(message?.toolCallList) ? message.toolCallList : []),
     ...(Array.isArray(message?.toolCalls) ? message.toolCalls : []),
@@ -337,9 +349,9 @@ function getInterviewGenerationRequestId(params: {
 }) {
   const tenMinuteBucket = Math.floor(Date.now() / (10 * 60 * 1000));
   const source = params.vapiCallId
-    ? `vapi-call:${params.vapiCallId}`
+    ? `vapi-call:${params.userId}:${params.vapiCallId}`
     : params.vapiToolCallId
-    ? `vapi-tool-call:${params.vapiToolCallId}`
+    ? `vapi-tool-call:${params.userId}:${params.vapiToolCallId}`
     : `generation:${params.userId}:${params.generationKey}:${tenMinuteBucket}`;
 
   return createHash("sha256").update(source).digest("hex");
@@ -356,6 +368,7 @@ async function getExistingInterviewId(params: {
   if (vapiToolCallId) {
     const existingByToolCall = await db
       .collection("interviews")
+      .where("userId", "==", userId)
       .where("vapiToolCallId", "==", vapiToolCallId)
       .limit(1)
       .get();
@@ -368,6 +381,7 @@ async function getExistingInterviewId(params: {
   if (vapiCallId) {
     const existingByCall = await db
       .collection("interviews")
+      .where("userId", "==", userId)
       .where("vapiCallId", "==", vapiCallId)
       .limit(1)
       .get();
